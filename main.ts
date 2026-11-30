@@ -284,3 +284,16 @@ function spread(P) {
 const used = () => given.reduce((a, x) => a + x, 0);
 for (let k = 0; k < N; k++) run(k, 15000000);
 spread(TOT - used());
+// extra budget
+let X = 50000000;
+{
+  const mn = Math.min(...len);
+  const order = [...Array(N).keys()].sort((a, b) => len[b] - len[a] || a - b);
+  for (const k of order) {
+    if (X < 1) break;
+    if (fin[k] || len[k] < mn + 2 || given[k] >= 40000000) continue;
+    const a = Math.min(X, 40000000 - given[k]), g0 = given[k];
+    run(k, a);
+    X -= given[k] - g0;
+  }
+}
