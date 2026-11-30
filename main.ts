@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const B1 = 300000, B2 = 17500000;
+const B1 = 300000, TOT = 175000000, CAP = 60000000;
 
 // ---- cubie model (corners URF UFL ULB UBR DFR DLF DBL DRB, edges UR UF UL UB DR DF DL DB FR FL BL BR)
 const mk = (cp, co, ep, eo) => ({ cp, co, ep, eo });
@@ -143,7 +143,7 @@ const AX = [0, 1, 2].map(a => Int8Array.from({ length: 18 }, (_, m) => conjMove(
 const MX = 32;
 const tw = new Int32Array(MX), fl = new Int32Array(MX), ss = new Int32Array(MX), sl = new Int32Array(MX), path = new Int8Array(MX);
 const p2c = new Int32Array(MX), p2e = new Int32Array(MX), p2s = new Int32Array(MX), path2 = new Int8Array(MX);
-function solve(cube, budget, limit) {
+function solver(cube, limit) {
   const ci = ID();
   for (let i = 0; i < 8; i++) ci.cp[cube.cp[i]] = i;
   for (let i = 0; i < 8; i++) ci.co[i] = (3 - cube.co[ci.cp[i]]) % 3;
@@ -151,7 +151,8 @@ function solve(cube, budget, limit) {
   for (let i = 0; i < 12; i++) ci.eo[i] = cube.eo[ci.ep[i]];
   const views = [];
   for (let v = 0; v < 6; v++) views.push(conj(v < 3 ? cube : ci, 16 * (v % 3)));
-  let best = null, T = limit, nodes = 0, out = false, V = 0, view = views[0], p1 = 0, q = 0;
+  let best = null, T = limit, nodes = 0, out = false, V = 0, view = views[0], p1 = 0, q = 0, budget = 0, rsD = -1;
+  const rsP = new Int8Array(MX);
   function rec2(k, rem, lf) {
     if (rem === 0) return p2c[k] === 0 && p2e[k] === 0 && p2s[k] === 0;
     for (let j = 0; j < 10; j++) {
@@ -185,7 +186,18 @@ function solve(cube, budget, limit) {
   }
   function rec1(k, rem, lf) {
     const tb = tw[k] * 18, fb = fl[k] * 18, sb = sl[k] * 18, last = rem === 1;
-    for (let m = 0; m < 18; m++) {
+    let m = 0;
+    if (rsD >= 0) {
+      m = rsP[k];
+      if (k === rsD) { rsD = -1; m++; }
+      else {
+        tw[k + 1] = TWM[tb + m]; fl[k + 1] = FLM[fb + m]; sl[k + 1] = SLM[sb + m]; ss[k + 1] = SSM[ss[k] * 18 + m]; path[k] = m;
+        if (rec1(k + 1, rem - 1, (m / 3) | 0)) return true;
+        if (nodes > budget) { out = true; rsD = k; rsP.set(path); return true; }
+        m++;
+      }
+    }
+    for (; m < 18; m++) {
       const f = (m / 3) | 0;
       if (f === lf || f === lf - 3) { m += 2; continue; }
       nodes++;
@@ -196,21 +208,27 @@ function solve(cube, budget, limit) {
       tw[k + 1] = t; fl[k + 1] = fv; sl[k + 1] = s1; ss[k + 1] = SSM[ss[k] * 18 + m]; path[k] = m;
       if (last) { const r = phase2(f); if (r >= 0) { found(r); if (T < q) return true; } }
       else if (rec1(k + 1, rem - 1, f)) return true;
-      if (nodes > budget) { out = true; return true; }
+      if (nodes > budget) { out = true; rsD = k; rsP.set(path); return true; }
     }
     return false;
   }
-  for (q = 0; q <= T && !out; q++) {
-    for (V = 0; V < 6 && !out && q <= T; V++) {
-      view = views[V]; p1 = q;
-      tw[0] = getTw(view.co); fl[0] = getFl(view.eo); ss[0] = getSS(view.ep); sl[0] = (ss[0] / 24) | 0;
-      if (h1(tw[0], fl[0], ss[0]) > q) continue;
-      if (q === 0) { const r = phase2(-9); if (r >= 0) found(r); }
-      else rec1(0, q, -9);
+  // continue the same search with `add` more nodes -> [best, nodes, finished, depth]
+  return add => {
+    budget += add; out = false;
+    for (; q <= T; q++, V = 0) {
+      for (; V < 6 && q <= T; V++) {
+        view = views[V]; p1 = q;
+        tw[0] = getTw(view.co); fl[0] = getFl(view.eo); ss[0] = getSS(view.ep); sl[0] = (ss[0] / 24) | 0;
+        if (h1(tw[0], fl[0], ss[0]) > q) continue;
+        if (q === 0) { const r = phase2(-9); if (r >= 0) found(r); }
+        else rec1(0, q, -9);
+        if (out) return [best, nodes, false, q];
+      }
     }
-  }
-  return best;
+    return [best, nodes, true, q];
+  };
 }
+const solve = (cube, budget, limit) => solver(cube, limit)(budget)[0];
 
 // ---- facelets
 function parse(s) {
@@ -239,4 +257,30 @@ const cubes = ids.map(id => parse(readFileSync(join(IN, id, 'cube.txt'), 'utf8')
 const best = [];
 const write = (k) => { mkdirSync(join(OUT, ids[k]), { recursive: true }); writeFileSync(join(OUT, ids[k], 'solution.txt'), best[k].map(NAME).join(' ') + '\n'); };
 for (let k = 0; k < ids.length; k++) { best[k] = solve(cubes[k], B1, 30) ?? solve(cubes[k], 100 * B1, 30); write(k); }
-for (let k = 0; k < ids.length; k++) { const r = solve(cubes[k], B2, best[k].length - 1); if (r) { best[k] = r; write(k); } }
+const N = ids.length, S = cubes.map((c, k) => solver(c, best[k].length - 1));
+const len = best.map(b => b.length), fin = len.map(() => false), given = len.map(() => 0), lb = len.map(() => 0);
+const wf = (l, mn) => l - mn;
+function run(k, add) {
+  if (fin[k] || add <= 0) return;
+  const r = S[k](add);
+  if (r[0] && r[0].length < best[k].length) { best[k] = r[0]; len[k] = r[0].length; write(k); }
+  fin[k] = r[2]; given[k] = r[2] ? r[1] : given[k] + add; lb[k] = r[3] - 1;
+}
+function spread(P) {
+  for (let it = 0; it < 20 && P >= 1000; it++) {
+    const el = []; for (let k = 0; k < N; k++) if (!fin[k] && given[k] < CAP) el.push(k);
+    if (!el.length) break;
+    const mn = Math.min(...len), w = new Array(N).fill(0);
+    let W = 0; for (const k of el) { w[k] = wf(len[k], mn, lb[k]); W += w[k]; }
+    if (!W) for (const k of el) { w[k] = 1; W++; }
+    el.sort((a, b) => len[b] - len[a] || a - b);
+    const sh = new Array(N).fill(0); let sum = 0;
+    for (const k of el) { sh[k] = Math.floor(P * w[k] / W); sum += sh[k]; }
+    sh[el.find(k => w[k] > 0)] += P - sum;
+    P = 0;
+    for (const k of el) if (sh[k] > 0) { const a = Math.min(sh[k], CAP - given[k]), g0 = given[k]; P += sh[k] - a; run(k, a); P += g0 + a - given[k]; }
+  }
+}
+const used = () => given.reduce((a, x) => a + x, 0);
+for (let k = 0; k < N; k++) run(k, 15000000);
+spread(TOT - used());
