@@ -46,6 +46,7 @@ const conjMove = (m, s) => { const c = conj(MOVES[m], s); return MOVES.findIndex
 // ---- coordinates
 const BIN = []; for (let n = 0; n < 12; n++) { BIN.push([]); for (let k = 0; k <= 4; k++) BIN[n].push(k > n ? 0 : k === 0 ? 1 : (BIN[n - 1][k - 1] + (k <= n - 1 ? BIN[n - 1][k] : 0))); }
 function permIdx(p, n) { let r = 0; for (let i = 0; i < n; i++) { let k = 0; for (let j = i + 1; j < n; j++) if (p[j] < p[i]) k++; r = r * (n - i) + k; } return r; }
+function permIdxOff(p, o, n) { let r = 0; for (let i = 0; i < n; i++) { let k = 0; for (let j = i + 1; j < n; j++) if (p[o + j] < p[o + i]) k++; r = r * (n - i) + k; } return r; }
 function permSet(p, n, r) { const ks = []; for (let i = n - 1; i >= 0; i--) { ks[i] = r % (n - i); r = (r / (n - i)) | 0; } const av = []; for (let i = 0; i < n; i++) av.push(i); for (let i = 0; i < n; i++) p[i] = av.splice(ks[i], 1)[0]; }
 const getTw = co => { let t = 0; for (let i = 0; i < 7; i++) t = t * 3 + co[i]; return t; };
 function setTw(co, t) { let s = 0; for (let i = 6; i >= 0; i--) { co[i] = t % 3; s += co[i]; t = (t / 3) | 0; } co[7] = (15 - s) % 3; }
@@ -53,6 +54,8 @@ const getFl = eo => { let t = 0; for (let i = 0; i < 11; i++) t = t * 2 + eo[i];
 function setFl(eo, t) { let s = 0; for (let i = 10; i >= 0; i--) { eo[i] = t & 1; s += t & 1; t >>= 1; } eo[11] = s & 1; }
 // slice-sorted: positions of edges 8..11 (combination rank) * 24 + their order
 function getSS(ep) { let c = 0, k = 4; const o = []; for (let i = 11; i >= 0; i--) if (ep[i] >= 8) { c += BIN[i][k--]; o.unshift(ep[i] - 8); } return c * 24 + permIdx(o, 4); }
+const o4 = new Int8Array(4);
+function getSSOff(ep, off) { let c = 0, n = 0; for (let i = 11; i >= 0; i--) { const v = ep[off + i]; if (v >= 8) { c += BIN[i][4 - n]; o4[3 - n] = v - 8; n++; } } return c * 24 + permIdxOff(o4, 0, 4); }
 function setSS(ep, x) {
   let c = (x / 24) | 0, k = 4; const o = []; permSet(o, 4, x % 24); const isS = [];
   for (let i = 11; i >= 0; i--) { if (k > 0 && c >= BIN[i][k]) { c -= BIN[i][k]; isS[i] = 1; k--; } }
@@ -153,6 +156,8 @@ function solver(cube, limit) {
   for (let v = 0; v < 6; v++) views.push(conj(v < 3 ? cube : ci, 16 * (v % 3)));
   let best = null, T = limit, nodes = 0, out = false, V = 0, view = views[0], p1 = 0, q = 0, budget = 0, rsD = -1;
   const rsP = new Int8Array(MX);
+  const pathC = new Int8Array(MX), pcC = new Int32Array(MX + 1), peC = new Int8Array((MX + 1) * 12);
+  let cOK = 0;
   function rec2(k, rem, lf) {
     if (rem === 0) return p2c[k] === 0 && p2e[k] === 0 && p2s[k] === 0;
     for (let j = 0; j < 10; j++) {
@@ -160,6 +165,13 @@ function solver(cube, limit) {
       if (f === lf || f === lf - 3) continue;
       nodes++;
       const c = CP2[p2c[k] * 10 + j], s = SP2[p2s[k] * 10 + j];
+      if (rem === 1) {
+        if (c !== 0 || s !== 0) continue;
+        const e = EP2[p2e[k] * 10 + j];
+        if (e !== 0) continue;
+        path2[k] = m;
+        return true;
+      }
       if (CPSP[c * 24 + s] >= rem) continue;
       const e = EP2[p2e[k] * 10 + j];
       if (EPSP[e * 24 + s] >= rem) continue;
@@ -170,10 +182,17 @@ function solver(cube, limit) {
   }
   const ep = new Int8Array(12), en = new Int8Array(12);
   function phase2(lf) {
-    let c = permIdx(view.cp, 8);
-    for (let i = 0; i < 12; i++) ep[i] = view.ep[i];
-    for (let i = 0; i < p1; i++) { const M = MOVES[path[i]].ep; c = CPM[c * 18 + path[i]]; for (let k = 0; k < 12; k++) en[k] = ep[M[k]]; ep.set(en); }
-    const s = ss[p1] - SS0, e = permIdx(ep, 8);
+    let d0 = 0;
+    const lim = cOK < p1 ? cOK : p1;
+    while (d0 < lim && pathC[d0] === path[d0]) d0++;
+    for (let i = d0; i < p1; i++) {
+      const M = MOVES[path[i]].ep, b0 = i * 12, b1 = b0 + 12;
+      pcC[i + 1] = CPM[pcC[i] * 18 + path[i]];
+      for (let k = 0; k < 12; k++) peC[b1 + k] = peC[b0 + M[k]];
+      pathC[i] = path[i];
+    }
+    cOK = p1;
+    const c = pcC[p1], s = getSSOff(peC, p1 * 12) - SS0, e = permIdxOff(peC, p1 * 12, 8);
     p2c[0] = c; p2s[0] = s; p2e[0] = e;
     const h = Math.max(CPSP[c * 24 + s], EPSP[e * 24 + s]);
     for (let d = h; d <= T - p1; d++) { nodes++; if (rec2(0, d, lf)) return d; }
@@ -191,7 +210,7 @@ function solver(cube, limit) {
       m = rsP[k];
       if (k === rsD) { rsD = -1; m++; }
       else {
-        tw[k + 1] = TWM[tb + m]; fl[k + 1] = FLM[fb + m]; sl[k + 1] = SLM[sb + m]; ss[k + 1] = SSM[ss[k] * 18 + m]; path[k] = m;
+        tw[k + 1] = TWM[tb + m]; fl[k + 1] = FLM[fb + m]; sl[k + 1] = SLM[sb + m]; path[k] = m;
         if (rec1(k + 1, rem - 1, (m / 3) | 0)) return true;
         if (nodes > budget) { out = true; rsD = k; rsP.set(path); return true; }
         m++;
@@ -205,7 +224,7 @@ function solver(cube, limit) {
       const t = TWM[tb + m], fv = FLM[fb + m], s1 = SLM[sb + m], x = FSX[s1 * 2048 + fv];
       const i = (x >> 4) * N_TW + TWC[t * 16 + (x & 15)], v = (PH[i >> 1] >> ((i & 1) << 2)) & 15;
       if (v >= rem && (v !== 15 || rem <= 9)) continue;
-      tw[k + 1] = t; fl[k + 1] = fv; sl[k + 1] = s1; ss[k + 1] = SSM[ss[k] * 18 + m]; path[k] = m;
+      tw[k + 1] = t; fl[k + 1] = fv; sl[k + 1] = s1; path[k] = m;
       if (last) { const r = phase2(f); if (r >= 0) { found(r); if (T < q) return true; } }
       else if (rec1(k + 1, rem - 1, f)) return true;
       if (nodes > budget) { out = true; rsD = k; rsP.set(path); return true; }
@@ -218,6 +237,9 @@ function solver(cube, limit) {
     for (; q <= T; q++, V = 0) {
       for (; V < 6 && q <= T; V++) {
         view = views[V]; p1 = q;
+        pcC[0] = permIdx(view.cp, 8);
+        for (let k = 0; k < 12; k++) peC[k] = view.ep[k];
+        cOK = 0;
         tw[0] = getTw(view.co); fl[0] = getFl(view.eo); ss[0] = getSS(view.ep); sl[0] = (ss[0] / 24) | 0;
         if (h1(tw[0], fl[0], ss[0]) > q) continue;
         if (q === 0) { const r = phase2(-9); if (r >= 0) found(r); }
@@ -285,9 +307,9 @@ const used = () => given.reduce((a, x) => a + x, 0);
 for (let k = 0; k < N; k++) run(k, 15000000);
 spread(TOT - used());
 // extra budget
+const mn = Math.min(...len);
 let X = 50000000;
 {
-  const mn = Math.min(...len);
   const order = [...Array(N).keys()].sort((a, b) => len[b] - len[a] || a - b);
   for (const k of order) {
     if (X < 1) break;
@@ -295,5 +317,16 @@ let X = 50000000;
     const a = Math.min(X, 40000000 - given[k]), g0 = given[k];
     run(k, a);
     X -= given[k] - g0;
+  }
+}
+let X2 = 25000000;
+while (X2 >= 1000) {
+  const el = [...Array(N).keys()].sort((a, b) => len[a] - len[b] || a - b).filter(k => !fin[k] && len[k] >= mn + 2 && given[k] < 40000000);
+  if (!el.length) break;
+  for (const k of el) {
+    if (X2 < 1) break;
+    const a = Math.min(10000000, X2, 40000000 - given[k]), g0 = given[k];
+    run(k, a);
+    X2 -= given[k] - g0;
   }
 }
