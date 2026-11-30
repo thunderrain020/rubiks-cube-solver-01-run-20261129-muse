@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 const IN = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const OUT = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const B1 = 300000, B2 = 15000000;
+const B1 = 300000, B2 = 17500000;
 
 // ---- cubie model (corners URF UFL ULB UBR DFR DLF DBL DRB, edges UR UF UL UB DR DF DL DB FR FL BL BR)
 const mk = (cp, co, ep, eo) => ({ cp, co, ep, eo });
@@ -100,9 +100,11 @@ const TWC = new Uint16Array(N_TW * 16);
     const k = REP.length; REP.push(fs); const st = [];
     setSS(e.ep, sl * 24); setFl(e.eo, f);
     for (let s = 0; s < 16; s++) {
-      const S = SYM[s], Si = SYM[SINV[s]], ep = [], eo = [];
-      for (let i = 0; i < 12; i++) { const p = e.ep[S.ep[i]]; ep[i] = Si.ep[p]; eo[i] = Si.eo[p] ^ e.eo[S.ep[i]] ^ S.eo[i]; }
-      const fs2 = ((getSS(ep) / 24) | 0) * 2048 + getFl(eo);
+      const S = SYM[s], Si = SYM[SINV[s]];
+      let sc = 0, kk = 4, fv = 0;
+      for (let i = 11; i >= 0; i--) { if (Si.ep[e.ep[S.ep[i]]] >= 8) sc += BIN[i][kk--]; }
+      for (let i = 0; i < 11; i++) { const p = e.ep[S.ep[i]]; fv = fv * 2 + (Si.eo[p] ^ e.eo[S.ep[i]] ^ S.eo[i]); }
+      const fs2 = sc * 2048 + fv;
       if (fs2 === fs && s) st.push(s);
       if (FSC[fs2] === 65535) { FSC[fs2] = k; FSS[fs2] = SINV[s]; }
     }
@@ -111,21 +113,24 @@ const TWC = new Uint16Array(N_TW * 16);
   const c = ID();
   for (let t = 0; t < N_TW; t++) { setTw(c.co, t); for (let s = 0; s < 16; s++) TWC[t * 16 + s] = getTw(conj(c, s).co); }
 }
+const SLM = new Uint16Array(495 * 18), FSX = new Int32Array(N_FS);
+for (let i = 0; i < 495 * 18; i++) SLM[i] = (SSM[(i - i % 18) * 24 + i % 18] / 24) | 0;
+for (let i = 0; i < N_FS; i++) FSX[i] = FSC[i] * 16 + FSS[i];
 const N_PH = REP.length * N_TW, PH = new Uint8Array((N_PH + 1) >> 1).fill(255);
 {
   const get = i => (PH[i >> 1] >> ((i & 1) << 2)) & 15;
   const put = (i, v) => { PH[i >> 1] &= ~(15 << ((i & 1) << 2)); PH[i >> 1] |= v << ((i & 1) << 2); };
   let fr = new Int32Array(1), n = 1; fr[0] = FSC[494 * 2048] * N_TW; put(fr[0], 0);
   for (let d = 0; d < 8; d++) {
-    let nx = new Int32Array(d < 7 ? n * 14 + 64 : 0), nn = 0;
+    const keep = d < 7; let nx = new Int32Array(keep ? n * 14 + 64 : 0), nn = 0;
     for (let q = 0; q < n; q++) {
-      const idx = fr[q], cl = (idx / N_TW) | 0, tw = idx - cl * N_TW, fs = REP[cl], sl = fs >> 11, fl = fs & 2047;
+      const idx = fr[q], cl = (idx / N_TW) | 0, tb = (idx - cl * N_TW) * 18, fs = REP[cl], sb = (fs >> 11) * 18, fb = (fs & 2047) * 18;
       for (let m = 0; m < 18; m++) {
-        const fs2 = ((SSM[sl * 24 * 18 + m] / 24) | 0) * 2048 + FLM[fl * 18 + m];
-        const c2 = FSC[fs2], t2 = TWC[TWM[tw * 18 + m] * 16 + FSS[fs2]], j = c2 * N_TW + t2;
-        if (get(j) !== 15) continue;
-        put(j, d + 1); if (nx.length) nx[nn++] = j;
-        for (const s of STAB[c2]) { const jj = c2 * N_TW + TWC[t2 * 16 + s]; if (get(jj) === 15) { put(jj, d + 1); if (nx.length) nx[nn++] = jj; } }
+        const x = FSX[SLM[sb + m] * 2048 + FLM[fb + m]], c2 = x >> 4, t2 = TWC[TWM[tb + m] * 16 + (x & 15)], j = c2 * N_TW + t2;
+        if (((PH[j >> 1] >> ((j & 1) << 2)) & 15) !== 15) continue;
+        put(j, d + 1); if (keep) nx[nn++] = j;
+        const st = STAB[c2];
+        for (let z = 0; z < st.length; z++) { const jj = c2 * N_TW + TWC[t2 * 16 + st[z]]; if (get(jj) === 15) { put(jj, d + 1); if (keep) nx[nn++] = jj; } }
       }
     }
     fr = nx; n = nn;
@@ -136,7 +141,7 @@ const AX = [0, 1, 2].map(a => Int8Array.from({ length: 18 }, (_, m) => conjMove(
 
 // ---- search: two-phase, 6 views, phase-1 depth rising to the target, so complete given enough work
 const MX = 32;
-const tw = new Int32Array(MX), fl = new Int32Array(MX), ss = new Int32Array(MX), path = new Int8Array(MX);
+const tw = new Int32Array(MX), fl = new Int32Array(MX), ss = new Int32Array(MX), sl = new Int32Array(MX), path = new Int8Array(MX);
 const p2c = new Int32Array(MX), p2e = new Int32Array(MX), p2s = new Int32Array(MX), path2 = new Int8Array(MX);
 function solve(cube, budget, limit) {
   const ci = ID();
@@ -179,15 +184,17 @@ function solve(cube, budget, limit) {
     best = mv; T = mv.length - 1;
   }
   function rec1(k, rem, lf) {
+    const tb = tw[k] * 18, fb = fl[k] * 18, sb = sl[k] * 18, last = rem === 1;
     for (let m = 0; m < 18; m++) {
       const f = (m / 3) | 0;
       if (f === lf || f === lf - 3) { m += 2; continue; }
       nodes++;
-      const t = TWM[tw[k] * 18 + m], fv = FLM[fl[k] * 18 + m], s = SSM[ss[k] * 18 + m];
-      if (h1(t, fv, s) >= rem) continue;
-      if (rem === 1 && (f === 0 || f === 3 || m % 3 === 1)) continue;
-      tw[k + 1] = t; fl[k + 1] = fv; ss[k + 1] = s; path[k] = m;
-      if (rem === 1) { const r = phase2(f); if (r >= 0) { found(r); if (T < q) return true; } }
+      if (last && (f === 0 || f === 3 || m % 3 === 1)) continue;
+      const t = TWM[tb + m], fv = FLM[fb + m], s1 = SLM[sb + m], x = FSX[s1 * 2048 + fv];
+      const i = (x >> 4) * N_TW + TWC[t * 16 + (x & 15)], v = (PH[i >> 1] >> ((i & 1) << 2)) & 15;
+      if (v >= rem && (v !== 15 || rem <= 9)) continue;
+      tw[k + 1] = t; fl[k + 1] = fv; sl[k + 1] = s1; ss[k + 1] = SSM[ss[k] * 18 + m]; path[k] = m;
+      if (last) { const r = phase2(f); if (r >= 0) { found(r); if (T < q) return true; } }
       else if (rec1(k + 1, rem - 1, f)) return true;
       if (nodes > budget) { out = true; return true; }
     }
@@ -196,7 +203,7 @@ function solve(cube, budget, limit) {
   for (q = 0; q <= T && !out; q++) {
     for (V = 0; V < 6 && !out && q <= T; V++) {
       view = views[V]; p1 = q;
-      tw[0] = getTw(view.co); fl[0] = getFl(view.eo); ss[0] = getSS(view.ep);
+      tw[0] = getTw(view.co); fl[0] = getFl(view.eo); ss[0] = getSS(view.ep); sl[0] = (ss[0] / 24) | 0;
       if (h1(tw[0], fl[0], ss[0]) > q) continue;
       if (q === 0) { const r = phase2(-9); if (r >= 0) found(r); }
       else rec1(0, q, -9);
