@@ -330,3 +330,14 @@ while (X2 >= 1000) {
     X2 -= given[k] - g0;
   }
 }
+// extra budget
+while (X2 >= 1000) {
+  const el = [...Array(N).keys()].sort((a, b) => len[a] - len[b] || a - b).filter(k => !fin[k] && len[k] >= mn && len[k] < mn + 2 && given[k] < 40000000);
+  if (!el.length) break;
+  for (const k of el) {
+    if (X2 < 1) break;
+    const a = Math.min(10000000, X2, 40000000 - given[k]), g0 = given[k];
+    run(k, a);
+    X2 -= given[k] - g0;
+  }
+}
